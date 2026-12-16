@@ -1,0 +1,18 @@
+[package]
+name = "sds-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Safe Rust port of antirez SDS 2.0.0"
+license = "BSD-2-Clause"
+publish = false
+
+[lib]
+name = "sds_rs"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
