@@ -295,8 +295,10 @@ impl Sds {
         for byte in value {
             match byte {
                 b'\\' | b'"' => {
-                    self.cat_len(b"\\");
-                    self.cat_len(&[*byte]);
+                    // C's sdscatrepr appends the escape and the character in a
+                    // single sdscatlen/sdscatprintf call; one call here keeps
+                    // the SDS growth policy identical.
+                    self.cat_len(&[b'\\', *byte]);
                 }
                 b'\n' => self.cat_len(b"\\n"),
                 b'\r' => self.cat_len(b"\\r"),
