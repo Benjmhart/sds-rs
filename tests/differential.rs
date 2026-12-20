@@ -35,6 +35,38 @@ fn differential_header_thresholds() {
 }
 
 #[test]
+fn differential_repr_growth_matches_single_append() {
+    // C's sdscatrepr appends `\` + the escaped byte in one sdscatlen call,
+    // so the growth policy (and thus alloc/avail/alloc_size) differs from a
+    // naive two-call port.
+    let inputs: Vec<String> = [
+        "repr 615c62", // a\b
+        "repr 2261",   // "a
+        "repr 5c",     // backslash
+        "repr 2222",   // ""
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    compare(&inputs);
+}
+
+#[test]
+fn differential_split_args_c_isspace() {
+    // sdssplitargs uses C isspace, which includes vertical tab and form feed;
+    // Rust's is_ascii_whitespace omits vertical tab.
+    let inputs: Vec<String> = [
+        "args 0b20666f6f", // \v foo
+        "args 0c20666f6f", // \f foo
+        "args 22666f6f220b", // "foo"\v (closing quote followed by vertical tab)
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    compare(&inputs);
+}
+
+#[test]
 fn differential_split_args_repr_and_formatting() {
     let inputs = vec![
         "split 666f6f5f2d5f6261725f2d5f 5f2d5f".into(),

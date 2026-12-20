@@ -37,7 +37,7 @@ impl Sds {
         let mut cursor = 0;
         let mut result = Vec::new();
         while cursor < input.len() {
-            while cursor < input.len() && input[cursor].is_ascii_whitespace() {
+            while cursor < input.len() && is_space(input[cursor]) {
                 cursor += 1;
             }
             if cursor >= input.len() {
@@ -78,7 +78,7 @@ impl Sds {
                     } else if byte == b'"' {
                         if input
                             .get(cursor + 1)
-                            .is_some_and(|next| !next.is_ascii_whitespace())
+                            .is_some_and(|next| !is_space(*next))
                         {
                             return None;
                         }
@@ -93,7 +93,7 @@ impl Sds {
                     } else if byte == b'\'' {
                         if input
                             .get(cursor + 1)
-                            .is_some_and(|next| !next.is_ascii_whitespace())
+                            .is_some_and(|next| !is_space(*next))
                         {
                             return None;
                         }
@@ -124,4 +124,11 @@ fn hex(byte: u8) -> u8 {
         b'A'..=b'F' => byte - b'A' + 10,
         _ => 0,
     }
+}
+
+fn is_space(byte: u8) -> bool {
+    // C's `isspace` in the C locale: space, tab, LF, vertical tab, form feed,
+    // and CR. Rust's `is_ascii_whitespace` deliberately omits vertical tab,
+    // so use the C set to match sdssplitargs.
+    matches!(byte, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
 }
