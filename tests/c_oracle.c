@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
     char *line = NULL; size_t cap = 0; ssize_t got;
     (void)argv;
     if (argc != 2) return 2;
+    setvbuf(stdout, NULL, _IOLBF, 0);
     while ((got = getline(&line, &cap, stdin)) >= 0) {
         char *operation;
         while (got > 0 && (line[got - 1] == '\n' || line[got - 1] == '\r')) line[--got] = 0;
