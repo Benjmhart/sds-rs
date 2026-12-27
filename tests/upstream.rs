@@ -209,3 +209,14 @@ fn split_args_supports_quotes_escapes_hex_and_errors() {
     assert!(Sds::split_args("\"foo").is_none());
     assert!(Sds::split_args("'foo").is_none());
 }
+
+#[test]
+fn range_extreme_i64_bounds_do_not_overflow() {
+    let mut s = Sds::new("ciao");
+    s.range(0, i64::MAX);
+    assert_eq!(s.as_str(), Some("ciao"));
+
+    let mut s = Sds::new("ciao");
+    s.range(i64::MIN, i64::MAX);
+    assert_eq!(s.as_str(), Some("ciao"));
+}
