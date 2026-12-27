@@ -76,10 +76,7 @@ impl Sds {
                         };
                         token.cat_len(&[value]);
                     } else if byte == b'"' {
-                        if input
-                            .get(cursor + 1)
-                            .is_some_and(|next| !is_space(*next))
-                        {
+                        if input.get(cursor + 1).is_some_and(|next| !is_space(*next)) {
                             return None;
                         }
                         done = true;
@@ -91,10 +88,7 @@ impl Sds {
                         cursor += 1;
                         token.cat_len(b"'");
                     } else if byte == b'\'' {
-                        if input
-                            .get(cursor + 1)
-                            .is_some_and(|next| !is_space(*next))
-                        {
+                        if input.get(cursor + 1).is_some_and(|next| !is_space(*next)) {
                             return None;
                         }
                         done = true;

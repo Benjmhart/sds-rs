@@ -56,8 +56,8 @@ fn differential_split_args_c_isspace() {
     // sdssplitargs uses C isspace, which includes vertical tab and form feed;
     // Rust's is_ascii_whitespace omits vertical tab.
     let inputs: Vec<String> = [
-        "args 0b20666f6f", // \v foo
-        "args 0c20666f6f", // \f foo
+        "args 0b20666f6f",   // \v foo
+        "args 0c20666f6f",   // \f foo
         "args 22666f6f220b", // "foo"\v (closing quote followed by vertical tab)
     ]
     .into_iter()

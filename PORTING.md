@@ -40,7 +40,7 @@ The backing vector always has `alloc + 1` elements and a trailing NUL at the log
 
 ## Test coverage
 
-Run everything with `cargo test -j 2` or `make test`. There are **14 Rust tests**, all passing on the reference machine.
+Run everything with `cargo test -j 2` or `make test`. There are **25 Rust tests**, all passing on the reference machine.
 
 ### Embedded and boundary tests
 
