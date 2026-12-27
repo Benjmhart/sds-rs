@@ -228,6 +228,7 @@ impl Sds {
     }
 
     pub fn trim(&mut self, cset: &[u8]) {
+        let cset = cset.split(|byte| *byte == 0).next().unwrap_or(&[]);
         let mut start = 0;
         let mut end = self.len;
         // C's strchr(cset, '\0') always finds the string terminator,
