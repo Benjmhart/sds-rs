@@ -92,8 +92,8 @@ fn differential_c_string_entrypoints_and_dup() {
         "ops empty|dup".into(),
         "ops newc 610062|dup|catc 630064|catsds 650066|copyc 780079".into(),
         "ops newc -|catc 68656c6c6f|dup|copyc -".into(),
-        format!("ops newc {}|dup", hex(&vec![b'a'; 31])),
-        format!("ops newc {}|catc 62|dup", hex(&vec![b'a'; 31])),
+        format!("ops newc {}|dup", hex(&[b'a'; 31])),
+        format!("ops newc {}|catc 62|dup", hex(&[b'a'; 31])),
         format!("ops newc {}|copyc 62|dup", hex(&vec![b'a'; 255])),
         "ops new 610062|catsds 006300|dup".into(),
     ];
