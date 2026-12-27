@@ -145,10 +145,10 @@ impl Sds {
 
     pub fn update_len(&mut self) {
         let len = self
-            .as_bytes()
+            .data
             .iter()
             .position(|byte| *byte == 0)
-            .unwrap_or(self.len);
+            .unwrap_or(self.alloc);
         self.set_len(len);
     }
     pub fn clear(&mut self) {
@@ -173,6 +173,7 @@ impl Sds {
         self.alloc = newlen;
         self.kind = kind;
         self.data[self.len] = 0;
+        self.data[newlen] = 0;
     }
 
     pub fn remove_free_space(&mut self) {
