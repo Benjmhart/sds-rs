@@ -148,3 +148,12 @@ fn differential_trim_stops_at_nul_in_cset() {
     let inputs = vec!["ops new 6162636261|trim 610062".into()];
     compare(&inputs);
 }
+
+#[test]
+fn differential_cat_fmt_growth_matches_c() {
+    let inputs = vec![
+        "ops new 61|fmt1 2573 s -".into(),
+        "ops new 2d2d|fmt1 2575 u 123".into(),
+    ];
+    compare(&inputs);
+}
