@@ -255,17 +255,13 @@ impl Sds {
         if end < 0 {
             end = (len + end).max(0);
         }
-        let mut newlen = if start > end { 0 } else { end - start + 1 };
-        if newlen != 0 {
-            if start >= len {
-                newlen = 0;
-            } else if end >= len {
-                end = len - 1;
-                newlen = if start > end { 0 } else { end - start + 1 };
-            }
-        } else {
+        let newlen = if start > end || start >= len {
             start = 0;
-        }
+            0
+        } else {
+            end = end.min(len - 1);
+            end - start + 1
+        };
         if start != 0 && newlen != 0 {
             self.data
                 .copy_within(start as usize..(start + newlen) as usize, 0);
