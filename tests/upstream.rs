@@ -211,7 +211,7 @@ fn split_args_supports_quotes_escapes_hex_and_errors() {
 }
 
 #[test]
-fn range_extreme_i64_bounds_do_not_overflow() {
+fn range_extreme_i64_bounds() {
     let mut s = Sds::new("ciao");
     s.range(0, i64::MAX);
     assert_eq!(s.as_str(), Some("ciao"));
