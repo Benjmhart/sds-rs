@@ -3,7 +3,7 @@
 mod common;
 
 use common::{hex, run_c, run_rust};
-use sds_rs::{SDS_MAX_PREALLOC, Sds, SdsType};
+use sds_rs::{FormatArg, SDS_MAX_PREALLOC, Sds, SdsType};
 use std::time::{Duration, Instant};
 
 const SEED: u64 = 0x5d50_2026_a700_0001;
@@ -44,6 +44,13 @@ struct SkipCounts {
     fmt_step_a: usize,
     incr_step_a: usize,
     range_step_a: usize,
+    case_step_a: usize,
+}
+
+#[derive(Default)]
+struct CoverageCounts {
+    lower_upper: usize,
+    type5_pos_incr: usize,
 }
 
 impl SkipCounts {
@@ -52,10 +59,10 @@ impl SkipCounts {
     }
 
     fn skipped_steps(&self) -> usize {
-        self.fmt_step_a + self.incr_step_a + self.range_step_a
+        self.fmt_step_a + self.incr_step_a + self.range_step_a + self.case_step_a
     }
 
-    fn report_and_assert(&self, total_cases: usize, executed: usize) {
+    fn report_and_assert(&self, total_cases: usize, executed: usize, coverage: &CoverageCounts) {
         assert_eq!(
             executed + self.skipped_cases(),
             total_cases,
@@ -63,122 +70,41 @@ impl SkipCounts {
             self.skipped_cases()
         );
         let reasons = [
-            ("fmt_case_a", self.fmt_case_a),
-            ("fmt_step_a", self.fmt_step_a),
-            ("incr_step_a", self.incr_step_a),
-            ("range_step_a", self.range_step_a),
+            ("fmt_case_a", self.fmt_case_a, 50usize, "2%"),
+            ("fmt_step_a", self.fmt_step_a, 50usize, "2%"),
+            ("incr_step_a", self.incr_step_a, 50usize, "2%"),
+            ("range_step_a", self.range_step_a, 50usize, "2%"),
+            ("case_step_a", self.case_step_a, 10usize, "10%"),
         ];
         eprintln!(
             "audit_differential seed=0x{SEED:016x} cases_generated={total_cases} cases_executed={executed} cases_skipped={} steps_skipped={}",
             self.skipped_cases(),
             self.skipped_steps()
         );
-        for (name, count) in reasons {
+        for (name, count, inv_limit, label) in reasons {
             let pct = (count as f64) * 100.0 / (total_cases.max(1) as f64);
             eprintln!("  skip[{name}] = {count} ({pct:.4}%)");
             assert!(
-                count * 50 < total_cases,
-                "skip reason {name} exceeded 2% ({count}/{total_cases}, {pct:.4}%)"
+                count * inv_limit < total_cases,
+                "skip reason {name} exceeded {label} ({count}/{total_cases}, {pct:.4}%)"
             );
         }
+        eprintln!("  coverage[lower_upper] = {}", coverage.lower_upper);
+        eprintln!("  coverage[type5_pos_incr] = {}", coverage.type5_pos_incr);
+        assert!(
+            coverage.lower_upper >= 500,
+            "expected >= 500 lower/upper steps, got {}",
+            coverage.lower_upper
+        );
+        assert!(
+            coverage.type5_pos_incr > 0,
+            "expected > 0 positive incr steps on Type5, got {}",
+            coverage.type5_pos_incr
+        );
         assert!(
             executed >= 50_000,
             "expected >= 50,000 executed differential cases, got {executed}"
         );
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Model {
-    len: usize,
-    alloc: usize,
-    kind: SdsType,
-    has_high_byte: bool,
-}
-
-impl Model {
-    fn required_kind(size: usize) -> SdsType {
-        if size < 32 {
-            SdsType::Type5
-        } else if size < 0xff {
-            SdsType::Type8
-        } else if size < 0xffff {
-            SdsType::Type16
-        } else if size < 0xffff_ffff {
-            SdsType::Type32
-        } else {
-            SdsType::Type64
-        }
-    }
-
-    fn new_len(bytes: &[u8]) -> Self {
-        let len = bytes.len();
-        let kind = if len == 0 {
-            SdsType::Type8
-        } else {
-            Self::required_kind(len)
-        };
-        Self {
-            len,
-            alloc: len,
-            kind,
-            has_high_byte: bytes.iter().any(|b| *b >= 0x80),
-        }
-    }
-
-    fn avail(self) -> usize {
-        if self.kind == SdsType::Type5 {
-            0
-        } else {
-            self.alloc - self.len
-        }
-    }
-
-    fn effective_alloc(self) -> usize {
-        if self.kind == SdsType::Type5 {
-            self.len
-        } else {
-            self.alloc
-        }
-    }
-
-    fn make_room_for(&mut self, addlen: usize) {
-        if self.avail() >= addlen {
-            return;
-        }
-        let mut newlen = self.len + addlen;
-        if newlen < SDS_MAX_PREALLOC {
-            newlen *= 2;
-        } else {
-            newlen += SDS_MAX_PREALLOC;
-        }
-        let mut kind = Self::required_kind(newlen);
-        if kind == SdsType::Type5 {
-            kind = SdsType::Type8;
-        }
-        self.alloc = newlen;
-        self.kind = kind;
-    }
-
-    fn remove_free_space(&mut self) {
-        self.alloc = self.len;
-        self.kind = Self::required_kind(self.len);
-    }
-
-    fn apply_cat_len(&mut self, bytes: &[u8]) {
-        self.make_room_for(bytes.len());
-        self.len += bytes.len();
-        if bytes.iter().any(|b| *b >= 0x80) {
-            self.has_high_byte = true;
-        }
-    }
-
-    fn apply_copy_len(&mut self, bytes: &[u8]) {
-        if self.effective_alloc() < bytes.len() {
-            self.make_room_for(bytes.len() - self.len);
-        }
-        self.len = bytes.len();
-        self.has_high_byte = bytes.iter().any(|b| *b >= 0x80);
     }
 }
 
@@ -187,7 +113,23 @@ fn c_prefix(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-fn rand_bytes(rng: &mut Rng, max_len: usize, allow_high: bool) -> Vec<u8> {
+fn fmt_is_case_a(fmt: &[u8]) -> bool {
+    let bytes = c_prefix(fmt);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 1 >= bytes.len() {
+                return true;
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn rand_bytes(rng: &mut Rng, max_len: usize) -> Vec<u8> {
     let len = rng.below(max_len + 1);
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
@@ -196,10 +138,10 @@ fn rand_bytes(rng: &mut Rng, max_len: usize, allow_high: bool) -> Vec<u8> {
             0
         } else if pick <= 3 {
             b"abcXYZ019 \t\n\r\x0b\x0c\"'\\"[rng.below(18)]
-        } else if allow_high && pick <= 6 {
+        } else if pick <= 6 {
             0x80 + rng.below(128) as u8
         } else {
-            rng.below(if allow_high { 256 } else { 128 }) as u8
+            rng.below(256) as u8
         };
         out.push(b);
     }
@@ -250,20 +192,20 @@ fn mutate_bytes(rng: &mut Rng, input: &mut Vec<u8>) {
     }
 }
 
-fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
+fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts, coverage: &mut CoverageCounts) -> String {
     let start_kind = rng.below(4);
-    let (mut cmd, mut model) = match start_kind {
+    let (mut cmd, mut state) = match start_kind {
         0 => {
-            let init = rand_bytes(rng, 48, true);
-            let model = Model::new_len(&init);
-            (format!("ops new {}", hex(&init)), model)
+            let init = rand_bytes(rng, 48);
+            let state = Sds::new_len(&init);
+            (format!("ops new {}", hex(&init)), state)
         }
         1 => {
             let init = rand_utf8_bytes(rng, 40);
-            let model = Model::new_len(c_prefix(&init));
-            (format!("ops newc {}", hex(&init)), model)
+            let state = Sds::new(std::str::from_utf8(&init).unwrap());
+            (format!("ops newc {}", hex(&init)), state)
         }
-        2 => ("ops empty".to_owned(), Model::new_len(b"")),
+        2 => ("ops empty".to_owned(), Sds::empty()),
         _ => {
             let val = match rng.below(8) {
                 0 => 0,
@@ -273,9 +215,8 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                 4 => i64::MIN,
                 _ => rng.next_i64(),
             };
-            let len = val.to_string().len();
-            let model = Model::new_len(&vec![b'0'; len]);
-            (format!("ops fromll {val}"), model)
+            let state = Sds::from_long_long(val);
+            (format!("ops fromll {val}"), state)
         }
     };
 
@@ -283,40 +224,33 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
     for _ in 0..steps {
         match rng.below(18) {
             0 => {
-                let arg = rand_bytes(rng, 24, true);
+                let arg = rand_bytes(rng, 24);
                 cmd.push_str(&format!("|cat {}", hex(&arg)));
-                model.apply_cat_len(&arg);
+                state.cat_len(&arg);
             }
             1 => {
                 let arg = rand_utf8_bytes(rng, 20);
                 cmd.push_str(&format!("|catc {}", hex(&arg)));
-                model.apply_cat_len(c_prefix(&arg));
+                state.cat(std::str::from_utf8(&arg).unwrap());
             }
             2 => {
-                let arg = rand_bytes(rng, 24, true);
+                let arg = rand_bytes(rng, 24);
                 cmd.push_str(&format!("|catsds {}", hex(&arg)));
-                model.apply_cat_len(&arg);
+                state.cat_sds(&Sds::new_len(&arg));
             }
             3 => {
-                let arg = rand_bytes(rng, 24, true);
+                let arg = rand_bytes(rng, 24);
                 cmd.push_str(&format!("|copy {}", hex(&arg)));
-                model.apply_copy_len(&arg);
+                state.copy_len(&arg);
             }
             4 => {
                 let arg = rand_utf8_bytes(rng, 20);
                 cmd.push_str(&format!("|copyc {}", hex(&arg)));
-                model.apply_copy_len(c_prefix(&arg));
+                state.copy(std::str::from_utf8(&arg).unwrap());
             }
             5 => {
                 cmd.push_str("|dup");
-                // Re-derive model from current logical length.
-                let new_kind = if model.len == 0 {
-                    SdsType::Type8
-                } else {
-                    Model::required_kind(model.len)
-                };
-                model.alloc = model.len;
-                model.kind = new_kind;
+                state = state.dup();
             }
             6 => {
                 let add = match rng.below(12) {
@@ -328,46 +262,53 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                     _ => rng.below(120),
                 };
                 cmd.push_str(&format!("|make {add}"));
-                model.make_room_for(add);
+                state.make_room_for(add);
             }
             7 => {
                 let target = rng.below(160);
                 cmd.push_str(&format!("|grow {target}"));
-                if target > model.len {
-                    model.make_room_for(target - model.len);
-                    model.len = target;
-                }
+                state.grow_zero(target);
             }
             8 => {
-                let avail = model.avail();
-                if model.kind == SdsType::Type5 {
-                    let pick = rng.below(4);
+                let avail = state.avail();
+                if state.kind() == SdsType::Type5 {
+                    let raw_spare = state.spare_mut().len();
+                    let pick = rng.below(5);
                     if pick == 0 {
                         skips.incr_step_a += 1;
-                    } else if model.len > 0 {
-                        let neg = 1 + rng.below(model.len);
-                        cmd.push_str(&format!("|incr -{}", neg));
-                        model.len -= neg;
+                        state.dup().incr_len(0);
+                    } else if (pick == 1 || pick == 2) && raw_spare > 0 {
+                        let inc = 1 + rng.below(raw_spare);
+                        cmd.push_str(&format!("|incr {inc}"));
+                        state.spare_mut()[..inc].fill(b'x');
+                        state.incr_len(inc as isize);
+                        coverage.type5_pos_incr += 1;
+                    } else if !state.is_empty() {
+                        let dec = 1 + rng.below(state.len());
+                        cmd.push_str(&format!("|incr -{dec}"));
+                        state.incr_len(-(dec as isize));
                     }
                 } else {
                     let choice = rng.below(3);
                     if choice == 0 {
                         cmd.push_str("|incr 0");
+                        state.incr_len(0);
                     } else if choice == 1 && avail > 0 {
                         let inc = 1 + rng.below(avail.min(32));
                         cmd.push_str(&format!("|incr {inc}"));
-                        model.len += inc;
-                    } else if model.len > 0 {
-                        let dec = 1 + rng.below(model.len);
-                        cmd.push_str(&format!("|incr -{}", dec));
-                        model.len -= dec;
+                        state.spare_mut()[..inc].fill(b'x');
+                        state.incr_len(inc as isize);
+                    } else if !state.is_empty() {
+                        let dec = 1 + rng.below(state.len());
+                        cmd.push_str(&format!("|incr -{dec}"));
+                        state.incr_len(-(dec as isize));
                     }
                 }
             }
             9 => {
-                let cset = rand_bytes(rng, 10, false);
+                let cset = rand_bytes(rng, 10);
                 cmd.push_str(&format!("|trim {}", hex(&cset)));
-                break;
+                state.trim(&cset);
             }
             10 => {
                 let (start, end) = if rng.below(15) == 0 {
@@ -387,32 +328,28 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                 } else {
                     (rng.below(160) as i32 - 80, rng.below(160) as i32 - 80)
                 };
-                if range_is_case_a(model.len, start, end) {
+                if range_is_case_a(state.len(), start, end) {
                     skips.range_step_a += 1;
                     // Exercise Rust directly on excluded step.
-                    let mut s = Sds::new_len(&vec![b'a'; model.len]);
-                    s.range(start as i64, end as i64);
+                    state.dup().range(start as i64, end as i64);
                 } else {
                     cmd.push_str(&format!("|range {start} {end}"));
-                    let mut tmp = Sds::new_len(&vec![b'a'; model.len]);
-                    tmp.range(start as i64, end as i64);
-                    model.len = tmp.len();
+                    state.range(start as i64, end as i64);
                 }
             }
             11 => {
                 cmd.push_str("|compact");
-                model.remove_free_space();
+                state.remove_free_space();
             }
             12 => {
                 cmd.push_str("|clear");
-                model.len = 0;
-                model.has_high_byte = false;
+                state.clear();
             }
             13 => {
-                let avail = model.avail();
+                let avail = state.avail();
                 if avail > 0 && rng.next_bool() {
                     let write_len = 1 + rng.below(avail.min(16));
-                    let mut data = rand_bytes(rng, write_len, true);
+                    let mut data = rand_bytes(rng, write_len);
                     // Ensure the spare write is NUL-terminated before update_len.
                     if data.len() < avail {
                         data.push(0);
@@ -421,48 +358,54 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                     }
                     let chunk = &data[..data.len().min(avail)];
                     cmd.push_str(&format!("|spare {}", hex(chunk)));
+                    state.spare_mut()[..chunk.len()].copy_from_slice(chunk);
                     cmd.push_str("|update");
-                    // Exact len after update depends on NUL position; stop chain cleanly.
-                    break;
+                    state.update_len();
                 } else {
                     cmd.push_str("|update");
-                    break;
+                    state.update_len();
                 }
             }
             14 => {
-                if !model.has_high_byte {
-                    cmd.push_str(if rng.next_bool() { "|lower" } else { "|upper" });
+                if !state.as_bytes().iter().any(|&b| b >= 0x80) {
+                    if rng.next_bool() {
+                        cmd.push_str("|lower");
+                        state.to_lowercase();
+                    } else {
+                        cmd.push_str("|upper");
+                        state.to_uppercase();
+                    }
+                    coverage.lower_upper += 1;
                 } else {
-                    let arg = rand_bytes(rng, 16, true);
+                    skips.case_step_a += 1;
+                    let mut tmp = state.dup();
+                    if rng.next_bool() {
+                        tmp.to_lowercase();
+                    } else {
+                        tmp.to_uppercase();
+                    }
+                    let arg = rand_bytes(rng, 16);
                     cmd.push_str(&format!("|cat {}", hex(&arg)));
-                    model.apply_cat_len(&arg);
+                    state.cat_len(&arg);
                 }
             }
             15 => {
                 let setlen = rng.below(10);
-                let from = rand_bytes(rng, setlen, true);
-                let to_raw = rand_bytes(rng, from.len(), true);
-                let mut to = to_raw;
+                let from = rand_bytes(rng, setlen);
+                let mut to = rand_bytes(rng, from.len());
                 to.resize(from.len(), b'Z');
                 cmd.push_str(&format!("|map {} {}", hex(&from), hex(&to)));
-                if to.iter().any(|b| *b >= 0x80) {
-                    model.has_high_byte = true;
-                }
+                state.map_chars(&from, &to);
             }
             16 => {
-                let arg = rand_bytes(rng, 20, true);
+                let arg = rand_bytes(rng, 20);
                 cmd.push_str(&format!("|repr {}", hex(&arg)));
-                let mut tmp = Sds::empty();
-                tmp.cat_repr(&arg);
-                model.apply_cat_len(tmp.as_bytes());
-                break;
+                state.cat_repr(&arg);
             }
             _ => {
-                let fmt_op = gen_cat_fmt_op(rng, skips, false);
-                if let Some(op) = fmt_op {
+                if let Some(op) = gen_cat_fmt_op(rng, skips, false, Some(&mut state)) {
                     cmd.push('|');
                     cmd.push_str(&op);
-                    break;
                 }
             }
         }
@@ -490,15 +433,38 @@ fn range_is_case_a(len: usize, mut start: i32, mut end: i32) -> bool {
         || (end as i64 - start as i64 + 1) > i32::MAX as i64
 }
 
-fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
+enum FmtVal {
+    Str(String),
+    Sds(Sds),
+    Int(i64),
+    Uint(u64),
+    Char(u8),
+}
+
+impl FmtVal {
+    fn as_format_arg(&self) -> FormatArg<'_> {
+        match self {
+            Self::Str(v) => FormatArg::Str(v),
+            Self::Sds(v) => FormatArg::Sds(v),
+            Self::Int(v) => FormatArg::Int(*v),
+            Self::Uint(v) => FormatArg::Uint(*v),
+            Self::Char(v) => FormatArg::Char(*v),
+        }
+    }
+}
+
+fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, FmtVal) {
     match tag {
         's' => {
             let b = rand_utf8_bytes(rng, 20);
-            (format!("s {}", hex(&b)), String::from_utf8(b).unwrap())
+            (
+                format!("s {}", hex(&b)),
+                FmtVal::Str(String::from_utf8(b).unwrap()),
+            )
         }
         'S' => {
-            let b = rand_bytes(rng, 20, true);
-            (format!("S {}", hex(&b)), String::new())
+            let b = rand_bytes(rng, 20);
+            (format!("S {}", hex(&b)), FmtVal::Sds(Sds::new_len(&b)))
         }
         'i' | 'd' => {
             let v: i32 = match rng.below(6) {
@@ -508,7 +474,7 @@ fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
                 3 => i32::MAX,
                 _ => rng.next_i64() as i32,
             };
-            (format!("{tag} {v}"), String::new())
+            (format!("{tag} {v}"), FmtVal::Int(v as i64))
         }
         'I' => {
             let v: i64 = match rng.below(6) {
@@ -518,7 +484,7 @@ fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
                 3 => i64::MAX,
                 _ => rng.next_i64(),
             };
-            (format!("I {v}"), String::new())
+            (format!("I {v}"), FmtVal::Int(v))
         }
         'u' => {
             let v: u32 = match rng.below(5) {
@@ -527,7 +493,7 @@ fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
                 2 => u32::MAX,
                 _ => rng.next_u64() as u32,
             };
-            (format!("u {v}"), String::new())
+            (format!("u {v}"), FmtVal::Uint(v as u64))
         }
         'U' => {
             let v: u64 = match rng.below(5) {
@@ -536,7 +502,7 @@ fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
                 2 => u64::MAX,
                 _ => rng.next_u64(),
             };
-            (format!("U {v}"), String::new())
+            (format!("U {v}"), FmtVal::Uint(v))
         }
         'c' => {
             let v: u8 = match rng.below(4) {
@@ -545,13 +511,18 @@ fn gen_fmt_arg(rng: &mut Rng, tag: char) -> (String, String) {
                 2 => 0xff,
                 _ => rng.below(256) as u8,
             };
-            (format!("c {v}"), String::new())
+            (format!("c {v}"), FmtVal::Char(v))
         }
         _ => unreachable!(),
     }
 }
 
-fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> Option<String> {
+fn gen_cat_fmt_op(
+    rng: &mut Rng,
+    skips: &mut SkipCounts,
+    is_top_level: bool,
+    state: Option<&mut Sds>,
+) -> Option<String> {
     const TAGS: [char; 6] = ['s', 'S', 'i', 'I', 'u', 'U'];
     const FMT3_COMBOS: [[char; 3]; 12] = [
         ['s', 'I', 'S'],
@@ -586,17 +557,26 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
                 fmt.extend_from_slice(b"%s");
             }
             if rng.below(50) == 0 {
-                // Exercise Rust directly on excluded format case.
                 fmt.push(b'%');
-                let fmt_str = String::from_utf8(fmt).unwrap();
-                let mut s = Sds::new("x");
-                s.cat_fmt(&fmt_str, &[]);
+            }
+            let fmt_str = String::from_utf8(fmt.clone()).unwrap();
+            if fmt_is_case_a(&fmt) {
+                // Exercise Rust directly on excluded format case.
+                if let Some(s) = state {
+                    s.dup().cat_fmt(&fmt_str, &[]);
+                } else {
+                    let mut s = Sds::new("x");
+                    s.cat_fmt(&fmt_str, &[]);
+                }
                 if is_top_level {
                     skips.fmt_case_a += 1;
                 } else {
                     skips.fmt_step_a += 1;
                 }
                 return None;
+            }
+            if let Some(s) = state {
+                s.cat_fmt(&fmt_str, &[]);
             }
             format!("fmt0 {}", hex(&fmt))
         }
@@ -610,7 +590,11 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
                 fmt.push(0);
                 fmt.extend_from_slice(b"ignored");
             }
-            let (a1, _) = gen_fmt_arg(rng, t1);
+            let (a1, v1) = gen_fmt_arg(rng, t1);
+            if let Some(s) = state {
+                let fmt_str = String::from_utf8(fmt.clone()).unwrap();
+                s.cat_fmt(&fmt_str, &[v1.as_format_arg()]);
+            }
             format!("fmt1 {} {a1}", hex(&fmt))
         }
         2 => {
@@ -623,8 +607,12 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
             fmt.push(b'%');
             fmt.push(t2 as u8);
             push_noise(rng, &mut fmt);
-            let (a1, _) = gen_fmt_arg(rng, t1);
-            let (a2, _) = gen_fmt_arg(rng, t2);
+            let (a1, v1) = gen_fmt_arg(rng, t1);
+            let (a2, v2) = gen_fmt_arg(rng, t2);
+            if let Some(s) = state {
+                let fmt_str = String::from_utf8(fmt.clone()).unwrap();
+                s.cat_fmt(&fmt_str, &[v1.as_format_arg(), v2.as_format_arg()]);
+            }
             format!("fmt2 {} {a1} {a2}", hex(&fmt))
         }
         _ => {
@@ -635,9 +623,16 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
                 fmt.push(t as u8);
                 push_noise(rng, &mut fmt);
             }
-            let (a1, _) = gen_fmt_arg(rng, combo[0]);
-            let (a2, _) = gen_fmt_arg(rng, combo[1]);
-            let (a3, _) = gen_fmt_arg(rng, combo[2]);
+            let (a1, v1) = gen_fmt_arg(rng, combo[0]);
+            let (a2, v2) = gen_fmt_arg(rng, combo[1]);
+            let (a3, v3) = gen_fmt_arg(rng, combo[2]);
+            if let Some(s) = state {
+                let fmt_str = String::from_utf8(fmt.clone()).unwrap();
+                s.cat_fmt(
+                    &fmt_str,
+                    &[v1.as_format_arg(), v2.as_format_arg(), v3.as_format_arg()],
+                );
+            }
             format!("fmt3 {} {a1} {a2} {a3}", hex(&fmt))
         }
     };
@@ -646,7 +641,7 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
 
 fn gen_printf_case(rng: &mut Rng) -> String {
     const TAGS: [char; 5] = ['d', 'i', 'u', 's', 'c'];
-    let init = rand_bytes(rng, 24, true);
+    let init = rand_bytes(rng, 24);
     let prefix = if rng.below(4) == 0 {
         format!("ops new {}|make {}", hex(&init), rng.below(32))
     } else {
@@ -697,14 +692,14 @@ fn gen_printf_case(rng: &mut Rng) -> String {
 }
 
 fn gen_split_len_case(rng: &mut Rng) -> String {
-    let mut input = rand_bytes(rng, 48, true);
+    let mut input = rand_bytes(rng, 48);
     let mut sep = match rng.below(8) {
         0 => Vec::new(),
         1 => vec![0],
         2 => vec![b','],
         3 => b"_-_".to_vec(),
         4 => vec![0xaa, 0xaa],
-        _ => rand_bytes(rng, 6, true),
+        _ => rand_bytes(rng, 6),
     };
     if rng.below(5) == 0 {
         mutate_bytes(rng, &mut input);
@@ -763,7 +758,7 @@ fn gen_split_args_case(rng: &mut Rng) -> String {
             mutate_bytes(rng, &mut s);
             s
         }
-        _ => rand_bytes(rng, 40, true),
+        _ => rand_bytes(rng, 40),
     };
     if rng.below(8) == 0 {
         input.push(0);
@@ -773,11 +768,11 @@ fn gen_split_args_case(rng: &mut Rng) -> String {
 }
 
 fn gen_cat_repr_case(rng: &mut Rng) -> String {
-    let payload = rand_bytes(rng, 48, true);
+    let payload = rand_bytes(rng, 48);
     if rng.next_bool() {
         format!("repr {}", hex(&payload))
     } else {
-        let init = rand_bytes(rng, 20, true);
+        let init = rand_bytes(rng, 20);
         if rng.next_bool() {
             format!("ops new {}|repr {}", hex(&init), hex(&payload))
         } else {
@@ -792,7 +787,7 @@ fn gen_cat_repr_case(rng: &mut Rng) -> String {
 }
 
 fn gen_compare_case(rng: &mut Rng) -> String {
-    let a = rand_bytes(rng, 32, true);
+    let a = rand_bytes(rng, 32);
     let b = if rng.below(4) == 0 {
         let mut b = a.clone();
         if rng.next_bool() {
@@ -800,7 +795,7 @@ fn gen_compare_case(rng: &mut Rng) -> String {
         }
         b
     } else {
-        rand_bytes(rng, 32, true)
+        rand_bytes(rng, 32)
     };
     format!("cmp {} {}", hex(&a), hex(&b))
 }
@@ -808,10 +803,10 @@ fn gen_compare_case(rng: &mut Rng) -> String {
 fn gen_join_case(rng: &mut Rng, binary: bool) -> String {
     let count = rng.below(7);
     if binary {
-        let sep = rand_bytes(rng, 6, true);
+        let sep = rand_bytes(rng, 6);
         let mut cmd = format!("joinsds {} {count}", hex(&sep));
         for _ in 0..count {
-            let item = rand_bytes(rng, 12, true);
+            let item = rand_bytes(rng, 12);
             cmd.push(' ');
             cmd.push_str(&hex(&item));
         }
@@ -874,7 +869,8 @@ fn audit_differential_60k() {
             let start = Instant::now();
             let mut rng = Rng(SEED);
             let mut skips = SkipCounts::default();
-            let mut inputs: Vec<String> = Vec::with_capacity(60_020);
+            let mut coverage = CoverageCounts::default();
+            let mut inputs: Vec<String> = Vec::with_capacity(60_025);
 
             // Dedicated header/preallocation boundary cases.
             for len in [0usize, 1, 31, 32, 254, 255, 256, 65_534, 65_535] {
@@ -890,6 +886,13 @@ fn audit_differential_60k() {
                 inputs.push(format!("ops new 61|make {add}"));
             }
 
+            // Dedicated positive incr cases on Type5 strings.
+            inputs.push("ops new 6162636465|incr -3|incr 2".into());
+            inputs.push("ops new 6162636465|clear|incr 4".into());
+            inputs.push("ops new 6162636465|trim 6165|incr 2".into());
+            inputs.push("ops new 6162636465|range 1 2|incr 3".into());
+            inputs.push(format!("ops new {}|incr -5|incr 5", hex(&[b'a'; 31])));
+
             // Dedicated all-bytes sweeps for cat_repr and split_args.
             let all_bytes: Vec<u8> = (0u8..=255).collect();
             inputs.push(format!("repr {}", hex(&all_bytes)));
@@ -899,7 +902,7 @@ fn audit_differential_60k() {
 
             // 18,000 ops chains
             for _ in 0..18_000 {
-                inputs.push(gen_ops_case(&mut rng, &mut skips));
+                inputs.push(gen_ops_case(&mut rng, &mut skips, &mut coverage));
             }
             // 8,000 split_len cases
             for _ in 0..8_000 {
@@ -915,13 +918,13 @@ fn audit_differential_60k() {
             }
             // 6,000 cat_fmt cases
             for _ in 0..6_000 {
-                let init = rand_bytes(&mut rng, 24, true);
+                let init = rand_bytes(&mut rng, 24);
                 let prefix = if rng.below(4) == 0 {
                     format!("ops new {}|make {}", hex(&init), rng.below(32))
                 } else {
                     format!("ops new {}", hex(&init))
                 };
-                if let Some(op) = gen_cat_fmt_op(&mut rng, &mut skips, true) {
+                if let Some(op) = gen_cat_fmt_op(&mut rng, &mut skips, true, None) {
                     inputs.push(format!("{prefix}|{op}"));
                 }
             }
@@ -945,7 +948,7 @@ fn audit_differential_60k() {
             let total_cases = inputs.len() + skips.skipped_cases();
             let mut executed = 0usize;
             run_batches(&inputs, &mut executed);
-            skips.report_and_assert(total_cases, executed);
+            skips.report_and_assert(total_cases, executed, &coverage);
             eprintln!("audit_differential elapsed={:?}", start.elapsed());
         })
         .expect("spawn 8 MiB test thread");
