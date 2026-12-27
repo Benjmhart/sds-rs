@@ -9,7 +9,7 @@ all: target/c-oracle
 
 target/c-oracle: tests/c_oracle.c upstream/sds.c upstream/sds.h upstream/sdsalloc.h
 	@mkdir -p target
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iupstream tests/c_oracle.c upstream/sds.c -o $@ $(LDFLAGS) $(LDLIBS)
+	tmp="$@.tmp.$$$$"; $(CC) $(CPPFLAGS) $(CFLAGS) -Iupstream tests/c_oracle.c upstream/sds.c -o "$$tmp" $(LDFLAGS) $(LDLIBS) && mv "$$tmp" $@
 
 test: all
 	cargo test -j 2

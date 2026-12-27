@@ -85,3 +85,60 @@ fn differential_split_args_repr_and_formatting() {
     ];
     compare(&inputs);
 }
+
+#[test]
+fn differential_c_string_entrypoints_and_dup() {
+    let inputs = vec![
+        "ops empty|dup".into(),
+        "ops newc 610062|dup|catc 630064|catsds 650066|copyc 780079".into(),
+        "ops newc -|catc 68656c6c6f|dup|copyc -".into(),
+        format!("ops newc {}|dup", hex(&vec![b'a'; 31])),
+        format!("ops newc {}|catc 62|dup", hex(&vec![b'a'; 31])),
+        format!("ops newc {}|copyc 62|dup", hex(&vec![b'a'; 255])),
+        "ops new 610062|catsds 006300|dup".into(),
+    ];
+    compare(&inputs);
+}
+
+#[test]
+fn differential_from_long_long_compare_and_joins() {
+    let inputs = vec![
+        "ops fromll 0".into(),
+        "ops fromll 1".into(),
+        "ops fromll -1".into(),
+        format!("ops fromll {}", i64::MAX),
+        format!("ops fromll {}", i64::MIN),
+        "ops fromll 42|catc 21|dup".into(),
+        "cmp - -".into(),
+        "cmp 61 -".into(),
+        "cmp - 61".into(),
+        "cmp 610062 610063".into(),
+        "cmp 610062 61006200".into(),
+        "cmp 00 ff".into(),
+        "cmp ff 00".into(),
+        "join 2c 0".into(),
+        "join 2c 1 6162".into(),
+        "join 2d0078 3 610078 620079 63".into(),
+        "join - 3 - 61 -".into(),
+        "joinsds 2c 0".into(),
+        "joinsds 2c 1 610062".into(),
+        "joinsds 00ff 3 610062 00 -".into(),
+        "joinsds - 2 ff00 00ff".into(),
+    ];
+    compare(&inputs);
+}
+
+#[test]
+fn differential_map_chars_repr_on_nonempty_and_fmt_sds() {
+    let inputs = vec![
+        "ops new 48656c6c6f|map 486c4f 303132".into(),
+        "ops new 61006261|map 6161 5859".into(),
+        "ops new 610062|map 00 5a".into(),
+        "ops new 616263|map - -".into(),
+        "ops new 616263|repr 000708090a0d225cff".into(),
+        "ops new -|make 16|repr 615c6222".into(),
+        "ops new 6162|make 16|fmt1 2553 S 780079".into(),
+        "ops new 6162|make 32|fmt3 25732d25492d2553 s 6869 I -12345 S 0061ff".into(),
+    ];
+    compare(&inputs);
+}
