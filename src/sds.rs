@@ -349,10 +349,11 @@ impl Sds {
     pub fn cat_printf(&mut self, format: &str, args: &[FormatArg]) {
         let mut args = args.iter();
         let bytes = c_bytes(format);
+        let mut buf = Vec::new();
         let mut cursor = 0;
         while cursor < bytes.len() {
             if bytes[cursor] != b'%' {
-                self.cat_len(&bytes[cursor..=cursor]);
+                buf.push(bytes[cursor]);
                 cursor += 1;
                 continue;
             }
@@ -365,28 +366,30 @@ impl Sds {
             match specifier {
                 b'd' | b'i' => {
                     if let Some(FormatArg::Int(value)) = args.next() {
-                        self.cat(&value.to_string());
+                        buf.extend_from_slice(value.to_string().as_bytes());
                     }
                 }
                 b'u' => {
                     if let Some(FormatArg::Uint(value)) = args.next() {
-                        self.cat(&value.to_string());
+                        buf.extend_from_slice(value.to_string().as_bytes());
                     }
                 }
                 b's' => {
                     if let Some(FormatArg::Str(value)) = args.next() {
-                        self.cat_len(c_bytes(value));
+                        buf.extend_from_slice(c_bytes(value));
                     }
                 }
                 b'c' => {
                     if let Some(FormatArg::Char(value)) = args.next() {
-                        self.cat_len(&[*value]);
+                        buf.push(*value);
                     }
                 }
-                b'%' => self.cat_len(b"%"),
-                _ => self.cat_len(&[specifier]),
+                b'%' => buf.push(b'%'),
+                _ => buf.push(specifier),
             }
         }
+        let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
+        self.cat_len(&buf[..end]);
     }
 
     /// Append the SDS fast-format subset (`%s`, `%S`, `%i`, `%I`, `%u`, `%U`, `%%`).
