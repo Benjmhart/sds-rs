@@ -157,3 +157,12 @@ fn differential_cat_fmt_growth_matches_c() {
     ];
     compare(&inputs);
 }
+
+#[test]
+fn differential_cat_printf_growth_and_nul_truncation() {
+    let inputs = vec![
+        "ops new 2d2d|printf1 68656c6c6f202564 d 123".into(),
+        "ops new 2d2d|printf1 61256362 c 0".into(),
+    ];
+    compare(&inputs);
+}
