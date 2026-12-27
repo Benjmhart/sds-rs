@@ -171,7 +171,7 @@ fn differential_cat_printf_growth_and_nul_truncation() {
 fn differential_update_len_after_spare_write() {
     let inputs = vec![
         "ops new 6162|make 10|spare 636400|update".into(),
-        "ops new 616263646566|clear|make 1|spare 7879|update".into(),
+        "ops new 616263646566|clear|make 2|spare 787900|update".into(),
     ];
     compare(&inputs);
 }
