@@ -142,3 +142,9 @@ fn differential_map_chars_repr_on_nonempty_and_fmt_sds() {
     ];
     compare(&inputs);
 }
+
+#[test]
+fn differential_trim_stops_at_nul_in_cset() {
+    let inputs = vec!["ops new 6162636261|trim 610062".into()];
+    compare(&inputs);
+}
