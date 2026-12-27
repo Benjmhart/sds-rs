@@ -336,6 +336,7 @@ pub fn run_rust(input: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn compare(inputs: &[String]) {
     let expected = run_c(inputs);
     let mut failures = Vec::new();
