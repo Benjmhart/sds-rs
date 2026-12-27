@@ -396,15 +396,18 @@ impl Sds {
         let bytes = c_bytes(format);
         let mut cursor = 0;
         while cursor < bytes.len() {
+            if bytes[cursor] == b'%' && cursor + 1 >= bytes.len() {
+                break;
+            }
+            if self.avail() == 0 {
+                self.make_room_for(1);
+            }
             if bytes[cursor] != b'%' {
                 self.cat_len(&bytes[cursor..=cursor]);
                 cursor += 1;
                 continue;
             }
             cursor += 1;
-            if cursor >= bytes.len() {
-                break;
-            }
             let specifier = bytes[cursor];
             cursor += 1;
             match specifier {
