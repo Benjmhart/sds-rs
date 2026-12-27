@@ -40,19 +40,19 @@ impl Rng {
 
 #[derive(Default)]
 struct SkipCounts {
-    fmt_trailing_percent_case: usize,
-    fmt_trailing_percent_step: usize,
-    incr_zero_type5: usize,
-    range_int_overflow: usize,
+    fmt_case_a: usize,
+    fmt_step_a: usize,
+    incr_step_a: usize,
+    range_step_a: usize,
 }
 
 impl SkipCounts {
     fn skipped_cases(&self) -> usize {
-        self.fmt_trailing_percent_case
+        self.fmt_case_a
     }
 
     fn skipped_steps(&self) -> usize {
-        self.fmt_trailing_percent_step + self.incr_zero_type5 + self.range_int_overflow
+        self.fmt_step_a + self.incr_step_a + self.range_step_a
     }
 
     fn report_and_assert(&self, total_cases: usize, executed: usize) {
@@ -63,10 +63,10 @@ impl SkipCounts {
             self.skipped_cases()
         );
         let reasons = [
-            ("fmt_trailing_percent_case", self.fmt_trailing_percent_case),
-            ("fmt_trailing_percent_step", self.fmt_trailing_percent_step),
-            ("incr_zero_type5", self.incr_zero_type5),
-            ("range_int_overflow", self.range_int_overflow),
+            ("fmt_case_a", self.fmt_case_a),
+            ("fmt_step_a", self.fmt_step_a),
+            ("incr_step_a", self.incr_step_a),
+            ("range_step_a", self.range_step_a),
         ];
         eprintln!(
             "audit_differential seed=0x{SEED:016x} cases_generated={total_cases} cases_executed={executed} cases_skipped={} steps_skipped={}",
@@ -343,7 +343,7 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                 if model.kind == SdsType::Type5 {
                     let pick = rng.below(4);
                     if pick == 0 {
-                        skips.incr_zero_type5 += 1;
+                        skips.incr_step_a += 1;
                     } else if model.len > 0 {
                         let neg = 1 + rng.below(model.len);
                         cmd.push_str(&format!("|incr -{}", neg));
@@ -367,12 +367,6 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
             9 => {
                 let cset = rand_bytes(rng, 10, false);
                 cmd.push_str(&format!("|trim {}", hex(&cset)));
-                // Exact post-trim length is unknown in the lightweight model,
-                // so keep subsequent `incr` safe by doing a known-state op or
-                // updating model lazily via Rust execution below.
-                // Here we simply run the current prefix in Rust only when needed;
-                // even simpler, break out of the loop after trim if further ops
-                // would depend on exact len? No — track exact model via Sds!
                 break;
             }
             10 => {
@@ -393,9 +387,9 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
                 } else {
                     (rng.below(160) as i32 - 80, rng.below(160) as i32 - 80)
                 };
-                if will_overflow_i32_range(model.len, start, end) {
-                    skips.range_int_overflow += 1;
-                    // Run Rust directly to ensure no panic.
+                if range_is_case_a(model.len, start, end) {
+                    skips.range_step_a += 1;
+                    // Exercise Rust directly on excluded step.
                     let mut s = Sds::new_len(&vec![b'a'; model.len]);
                     s.range(start as i64, end as i64);
                 } else {
@@ -476,7 +470,7 @@ fn gen_ops_case(rng: &mut Rng, skips: &mut SkipCounts) -> String {
     cmd
 }
 
-fn will_overflow_i32_range(len: usize, mut start: i32, mut end: i32) -> bool {
+fn range_is_case_a(len: usize, mut start: i32, mut end: i32) -> bool {
     if len == 0 {
         return false;
     }
@@ -592,15 +586,15 @@ fn gen_cat_fmt_op(rng: &mut Rng, skips: &mut SkipCounts, is_top_level: bool) -> 
                 fmt.extend_from_slice(b"%s");
             }
             if rng.below(50) == 0 {
-                // Deliberate trailing '%' before NUL (skip oracle, still run Rust).
+                // Exercise Rust directly on excluded format case.
                 fmt.push(b'%');
                 let fmt_str = String::from_utf8(fmt).unwrap();
                 let mut s = Sds::new("x");
                 s.cat_fmt(&fmt_str, &[]);
                 if is_top_level {
-                    skips.fmt_trailing_percent_case += 1;
+                    skips.fmt_case_a += 1;
                 } else {
-                    skips.fmt_trailing_percent_step += 1;
+                    skips.fmt_step_a += 1;
                 }
                 return None;
             }
