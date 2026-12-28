@@ -145,10 +145,10 @@ impl Sds {
 
     pub fn update_len(&mut self) {
         let len = self
-            .as_bytes()
+            .data
             .iter()
             .position(|byte| *byte == 0)
-            .unwrap_or(self.len);
+            .unwrap_or(self.alloc);
         self.set_len(len);
     }
     pub fn clear(&mut self) {
@@ -173,6 +173,7 @@ impl Sds {
         self.alloc = newlen;
         self.kind = kind;
         self.data[self.len] = 0;
+        self.data[newlen] = 0;
     }
 
     pub fn remove_free_space(&mut self) {
@@ -228,6 +229,7 @@ impl Sds {
     }
 
     pub fn trim(&mut self, cset: &[u8]) {
+        let cset = cset.split(|byte| *byte == 0).next().unwrap_or(&[]);
         let mut start = 0;
         let mut end = self.len;
         // C's strchr(cset, '\0') always finds the string terminator,
@@ -254,17 +256,13 @@ impl Sds {
         if end < 0 {
             end = (len + end).max(0);
         }
-        let mut newlen = if start > end { 0 } else { end - start + 1 };
-        if newlen != 0 {
-            if start >= len {
-                newlen = 0;
-            } else if end >= len {
-                end = len - 1;
-                newlen = if start > end { 0 } else { end - start + 1 };
-            }
-        } else {
+        let newlen = if start > end || start >= len {
             start = 0;
-        }
+            0
+        } else {
+            end = end.min(len - 1);
+            end - start + 1
+        };
         if start != 0 && newlen != 0 {
             self.data
                 .copy_within(start as usize..(start + newlen) as usize, 0);
@@ -348,10 +346,11 @@ impl Sds {
     pub fn cat_printf(&mut self, format: &str, args: &[FormatArg]) {
         let mut args = args.iter();
         let bytes = c_bytes(format);
+        let mut buf = Vec::new();
         let mut cursor = 0;
         while cursor < bytes.len() {
             if bytes[cursor] != b'%' {
-                self.cat_len(&bytes[cursor..=cursor]);
+                buf.push(bytes[cursor]);
                 cursor += 1;
                 continue;
             }
@@ -364,28 +363,30 @@ impl Sds {
             match specifier {
                 b'd' | b'i' => {
                     if let Some(FormatArg::Int(value)) = args.next() {
-                        self.cat(&value.to_string());
+                        buf.extend_from_slice(value.to_string().as_bytes());
                     }
                 }
                 b'u' => {
                     if let Some(FormatArg::Uint(value)) = args.next() {
-                        self.cat(&value.to_string());
+                        buf.extend_from_slice(value.to_string().as_bytes());
                     }
                 }
                 b's' => {
                     if let Some(FormatArg::Str(value)) = args.next() {
-                        self.cat_len(c_bytes(value));
+                        buf.extend_from_slice(c_bytes(value));
                     }
                 }
                 b'c' => {
                     if let Some(FormatArg::Char(value)) = args.next() {
-                        self.cat_len(&[*value]);
+                        buf.push(*value);
                     }
                 }
-                b'%' => self.cat_len(b"%"),
-                _ => self.cat_len(&[specifier]),
+                b'%' => buf.push(b'%'),
+                _ => buf.push(specifier),
             }
         }
+        let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
+        self.cat_len(&buf[..end]);
     }
 
     /// Append the SDS fast-format subset (`%s`, `%S`, `%i`, `%I`, `%u`, `%U`, `%%`).
@@ -395,15 +396,18 @@ impl Sds {
         let bytes = c_bytes(format);
         let mut cursor = 0;
         while cursor < bytes.len() {
+            if bytes[cursor] == b'%' && cursor + 1 >= bytes.len() {
+                break;
+            }
+            if self.avail() == 0 {
+                self.make_room_for(1);
+            }
             if bytes[cursor] != b'%' {
                 self.cat_len(&bytes[cursor..=cursor]);
                 cursor += 1;
                 continue;
             }
             cursor += 1;
-            if cursor >= bytes.len() {
-                break;
-            }
             let specifier = bytes[cursor];
             cursor += 1;
             match specifier {
